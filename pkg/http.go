@@ -20,8 +20,9 @@ const TASK_STATUS_FINISHED = "finished"
 const TASK_STATUS_ERROR = "error"
 
 type HTTPService struct {
-	config *Config
+	config      *Config
 	uploadQueue chan bool
+	hls         *HLSHelper
 }
 
 type APIStandardError struct {
@@ -37,6 +38,8 @@ type APIResponse struct {
 
 type Task struct {
 	ID     string      `json:"id"`
+	Kind   string      `json:"kind,omitempty"` // "move" | "hls" | "" for other existing endpoints
+	Hashes []string    `json:"hashes,omitempty"`
 	Status string      `json:"status"`
 	Result interface{} `json:"result,omitempty"`
 }
@@ -62,14 +65,85 @@ var (
 	tasksMu sync.Mutex
 )
 
+// findBusyTask returns the first running/init task of the given kind that
+// contains hashId, or nil when the hash is free.
+func findBusyTask(kind string, hashId string) *Task {
+	tasksMu.Lock()
+	defer tasksMu.Unlock()
+
+	for _, task := range tasks {
+		if task == nil || task.Kind != kind {
+			continue
+		}
+		if task.Status != TASK_STATUS_RUNNING && task.Status != TASK_STATUS_INIT {
+			continue
+		}
+		for _, hash := range task.Hashes {
+			if hash == hashId {
+				return task
+			}
+		}
+	}
+	return nil
+}
+
+// firstBusyHash returns the first hash in hashes that has a running task of
+// the given kind, or "" when all are free.
+func firstBusyHash(kind string, hashes []string) string {
+	for _, hashId := range hashes {
+		if hashId == "" {
+			continue
+		}
+		if findBusyTask(kind, hashId) != nil {
+			return hashId
+		}
+	}
+	return ""
+}
+
+// reserveTask atomically checks that none of hashes is busy with a running task
+// and, when free, inserts task. It returns the conflicting hash and task (and
+// does not insert) when a conflict exists, or "" and nil otherwise.
+//
+// Any running/init task that already owns a hash conflicts, whatever its kind:
+// two concurrent move or two concurrent hls requests for the same hash would
+// otherwise race on index.json. Check and insert happen in one tasksMu critical
+// section so they cannot both succeed.
+func reserveTask(kind string, hashes []string, task *Task) (string, *Task) {
+	tasksMu.Lock()
+	defer tasksMu.Unlock()
+
+	for _, existing := range tasks {
+		if existing == nil {
+			continue
+		}
+		if existing.Status != TASK_STATUS_RUNNING && existing.Status != TASK_STATUS_INIT {
+			continue
+		}
+		for _, busy := range existing.Hashes {
+			for _, hash := range hashes {
+				if hash != "" && hash == busy {
+					return hash, existing
+				}
+			}
+		}
+	}
+
+	if task != nil {
+		tasks[task.ID] = task
+	}
+	return "", nil
+}
+
 func generateID() string {
 	return fmt.Sprintf("%d", time.Now().UnixNano())
 }
 
 func NewHTTP(conf *Config) *HTTPService {
 	return &HTTPService{
-		config: conf,
+		config:      conf,
 		uploadQueue: make(chan bool, conf.WistiaConf.WorkerLimit),
+		hls:         NewHLSHelper(conf.HLS),
 	}
 }
 
@@ -103,6 +177,8 @@ func (s *HTTPService) Start() {
 	r.HandleFunc("/media", s.GetAllVideo).Methods("GET")
 	r.HandleFunc("/move/{hash}", s.VideoToS3).Methods("POST")
 	r.HandleFunc("/move", s.VideoToS3).Methods("POST")
+	r.HandleFunc("/hls/{hash}", s.PatchHLS).Methods("POST")
+	r.HandleFunc("/hls", s.PatchHLS).Methods("POST")
 	r.HandleFunc("/index/{hash}", s.IndexVideo).Methods("POST")
 	r.HandleFunc("/index", s.IndexAllVideo).Methods("POST")
 	r.HandleFunc("/index/{hash}", s.GetIndex).Methods("GET")

@@ -435,6 +435,163 @@
         }
       }
     },
+    "/hls/{hash}": {
+      "post": {
+        "tags": [],
+        "summary": "為單一長片產生 HLS（fMP4/TS 切片，不轉碼）",
+        "description": "<p>為單一長片產生 HLS 並就地 patch index.json（remux，不轉碼）。使用 async task 模式，需輪詢 GET /tasks/{id} 取得結果。若該 hash 正在 running 的 move task，或任一 hash 正在 running 的 hls task，回傳 409。HLS 功能未開啟（HLS_ENABLED=false）時回傳 400。</p>",
+        "operationId": "single-hls",
+        "parameters": [
+          {
+            "name": "hash",
+            "in": "path",
+            "description": "Wistia Video HashId",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "forceRefresh",
+            "in": "query",
+            "description": "忽略 hlsVersion 比對，強制重新切片",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Task"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "請求格式錯誤或 HLS 功能未開啟；hash 必須符合 ^[A-Za-z0-9_-]{1,64}$，否則回 invalid hash；重複 hash 會靜默去重",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIStandardError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "該 hash 正在被 move 或 hls task 處理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIStandardError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "錯誤",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIStandardError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/hls": {
+      "post": {
+        "tags": [],
+        "summary": "批量為長片產生 HLS",
+        "description": "<p>批量提交 HLS patch 任務。每個 hash 一個 goroutine，ffmpeg 併發受 HLS_WORKER_LIMIT 限制。使用 async task 模式，需輪詢 GET /tasks/{id} 取得結果。任一 hash 正在 running 的 move/hls task 時回傳 409。HLS 功能未開啟（HLS_ENABLED=false）時回傳 400。</p>",
+        "operationId": "multiple-hls",
+        "parameters": [
+          {
+            "name": "forceRefresh",
+            "in": "query",
+            "description": "忽略 hlsVersion 比對，強制重新切片",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MultipleMediaBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "boolean"
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/Task"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "請求格式錯誤（body 解析失敗 / media 為空）或 HLS 功能未開啟；hash 必須符合 ^[A-Za-z0-9_-]{1,64}$，否則回 invalid hash；重複 hash 會靜默去重",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIStandardError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "任一 hash 正在被 move 或 hls task 處理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIStandardError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "錯誤",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/APIStandardError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/index/{hash}": {
       "post": {
         "tags": [],
@@ -654,6 +811,22 @@
           "id": {
             "type": "string"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "move",
+              "hls"
+            ],
+            "description": "任務類型。既有端點可能不填此欄位"
+          },
+          "hashes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "description": "視頻HashId"
+            },
+            "description": "本任務處理的視頻 HashId 清單"
+          },
           "status": {
             "type": "string",
             "enum": [
@@ -663,7 +836,90 @@
               "error"
             ]
           },
-          "result": {}
+          "result": {
+            "description": "任務結果。kind 為 move 時為 MoveToS3Result 陣列；kind 為 hls 時為 HLSVideoResult 陣列。"
+          }
+        }
+      },
+      "HLSVideoResult": {
+        "type": "object",
+        "properties": {
+          "hash": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "patched",
+              "skipped",
+              "failed"
+            ],
+            "description": "影片層級結果。patched 表示至少一個 rendition 成功；skipped 表示全部 rendition 都是政策跳過（skipped）；failed 表示至少一個 rendition 為 failed。"
+          },
+          "reason": {
+            "type": "string",
+            "description": "影片層級原因；patched 時通常為空，未成功時取第一個失敗／跳過的 rendition reason（例如 metadata_unavailable、duration_below_threshold、source_not_h264_aac）"
+          },
+          "duration": {
+            "type": "number",
+            "format": "double"
+          },
+          "patched": {
+            "type": "integer"
+          },
+          "skipped": {
+            "type": "integer"
+          },
+          "renditions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HLSRenditionResult"
+            }
+          }
+        }
+      },
+      "HLSRenditionResult": {
+        "type": "object",
+        "properties": {
+          "height": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "patched",
+              "skipped",
+              "failed"
+            ],
+            "description": "Rendition 結果。patched = 成功；skipped = 政策決定（duration_below_threshold、already_patched、source_is_playlist、source_not_h264_aac、no_video_files、no_video_stream）；failed = 嘗試過但失敗（ffprobe_failed、download_failed、remux_failed、upload_failed、metadata_unavailable、source_missing）"
+          },
+          "reason": {
+            "type": "string",
+            "description": "跳過或失敗原因，例如 already_patched、duration_below_threshold、source_is_playlist、source_not_h264_aac、no_video_files、no_video_stream（skipped）；ffprobe_failed、download_failed、remux_failed、upload_failed、metadata_unavailable、source_missing（failed）"
+          },
+          "version": {
+            "type": "string",
+            "description": "HLS 版本指紋（hlsVersion）"
+          },
+          "segments": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "elapsedMs": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "url": {
+            "type": "string",
+            "description": "HLS playlist（index.m3u8）URL"
+          },
+          "mp4Url": {
+            "type": "string",
+            "description": "原始 mp4 URL"
+          }
         }
       },
       "MoveToS3Result": {
@@ -749,6 +1005,14 @@
           },
           "url": {
             "type": "string"
+          },
+          "mp4Url": {
+            "type": "string",
+            "description": "原始 mp4 URL（HLS patch 後保留，供降級播放）"
+          },
+          "hlsVersion": {
+            "type": "string",
+            "description": "產生 HLS 時的版本指紋；無此欄位表示尚未 patch 成 HLS"
           },
           "fileSize": {
             "type": "integer"

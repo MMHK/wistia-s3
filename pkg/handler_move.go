@@ -24,7 +24,6 @@ func (s *HTTPService) VideoToS3(w http.ResponseWriter, r *http.Request) {
 		opt.OverRider = true
 	}
 
-
 	if len(videoHash) > 0 {
 		list.HashList = append(list.HashList, videoHash)
 	} else {
@@ -41,12 +40,31 @@ func (s *HTTPService) VideoToS3(w http.ResponseWriter, r *http.Request) {
 	taskID := generateID()
 	task := &Task{
 		ID:     taskID,
+		Kind:   "move",
+		Hashes: list.HashList,
 		Status: TASK_STATUS_RUNNING,
 	}
 
-	tasksMu.Lock()
-	tasks[taskID] = task
-	tasksMu.Unlock()
+	// Reserve atomically: a hash may be claimed by a move or an hls task, never
+	// by both at once.
+	if conflictHash, conflict := reserveTask("move", list.HashList, task); conflict != nil {
+		if conflict.Kind == "hls" {
+			Log.Warn("refused to start move: hash is being patched", "hash", conflictHash)
+			s.ResponseJSONError(&APIStandardError{
+				Status:     false,
+				Error:      "hash is being patched",
+				HttpStatus: http.StatusConflict,
+			}, w)
+			return
+		}
+		Log.Warn("refused to start move: hash is being moved", "hash", conflictHash, "conflict_kind", conflict.Kind)
+		s.ResponseJSONError(&APIStandardError{
+			Status:     false,
+			Error:      "hash is being moved",
+			HttpStatus: http.StatusConflict,
+		}, w)
+		return
+	}
 
 	go s.MoveVideoToS3(list, taskID, opt)
 
@@ -67,10 +85,9 @@ func (s *HTTPService) MoveVideoToS3(source *MultipleMediaBody, TaskId string, op
 		go func(hashId string, taskId string, index int, wg *sync.WaitGroup) {
 			defer wg.Done()
 			defer func() {
-				<- s.uploadQueue
+				<-s.uploadQueue
 			}()
 			s.uploadQueue <- true
-
 
 			helper := NewWistiaHelper(s.config.WistiaConf)
 			if !overRider {
@@ -121,6 +138,8 @@ func (s *HTTPService) MoveVideoToS3(source *MultipleMediaBody, TaskId string, op
 		Status: TASK_STATUS_FINISHED,
 		Result: resultList,
 		ID:     TaskId,
+		Kind:   "move",
+		Hashes: source.HashList,
 	}
 	tasksMu.Unlock()
 }

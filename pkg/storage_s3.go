@@ -102,7 +102,7 @@ func (this *S3Storage) PutStream(reader io.Reader, Key string, opt *UploadOption
 	}
 
 	// 创建一个带有超时的上下文
-	ctx, cancel := context.WithTimeout(context.Background(), time.Minute * 30)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute*30)
 	defer cancel()
 
 	info, err := uploader.UploadWithContext(ctx, &s3manager.UploadInput{

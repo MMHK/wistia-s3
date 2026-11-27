@@ -20,12 +20,12 @@ func (c *S3Config) UseCloudFront() bool {
 }
 
 type StorageConfig struct {
-	S3  *S3Config `json:"s3"`
+	S3 *S3Config `json:"s3"`
 }
 
 type UploadOptions struct {
 	ContentType string
-	PublicRead bool
+	PublicRead  bool
 }
 
 type IStorage interface {
