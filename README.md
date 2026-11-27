@@ -51,6 +51,8 @@
 - `WISTIA_WORKER_LIMIT`：并发处理 Wistia 视频的工作线程数量。
 - `TEMPLATE_DIR_PATH`：模板文件的目录路径。
 - `LOG_LEVEL`：日志级别，例如 `INFO`、`DEBUG` 等。
+- `LOG_FORMAT`：日志输出格式，`json`（默认）或 `text`。
+- `LOG_SOURCE`：是否在日志中附带源码位置，默认 `false`。
 - `TZ`：时区，例如 `Asia/Hong_Kong`。
 - `LISTEN`：应用监听的地址和端口，例如 `0.0.0.0:3031`。
 - `DB_FILE_PATH`：数据库文件的路径。
@@ -84,6 +86,8 @@
           - WISTIA_WORKER_LIMIT=3
           - TEMPLATE_DIR_PATH=/app/web/dist
           - LOG_LEVEL=INFO
+          - LOG_FORMAT=json
+          - LOG_SOURCE=false
           - TZ=Asia/Hong_Kong
           - LISTEN=0.0.0.0:3031
           - DB_FILE_PATH=/app/wista-s3.db

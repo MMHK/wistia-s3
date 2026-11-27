@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/joho/godotenv"
@@ -14,22 +15,40 @@ import (
 
 var log *slog.Logger
 
-//preload config in testing
-func init()  {
+// preload config in testing
+func init() {
+	// LOG_LEVEL: default INFO, parsed case-insensitively by slog itself.
 	lvl := slog.LevelInfo
-	if s := os.Getenv("LOG_LEVEL"); s != "" {
-		switch strings.ToUpper(s) {
-		case "DEBUG":
-			lvl = slog.LevelDebug
-		case "INFO":
+	if s := strings.TrimSpace(os.Getenv("LOG_LEVEL")); s != "" {
+		var parsed slog.Level
+		if err := parsed.UnmarshalText([]byte(s)); err != nil {
+			// Keep tests running: fall back to INFO on bad input.
 			lvl = slog.LevelInfo
-		case "WARN":
-			lvl = slog.LevelWarn
-		case "ERROR":
-			lvl = slog.LevelError
+		} else {
+			lvl = parsed
 		}
 	}
-	log = slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
+
+	// LOG_SOURCE: opt-in source location, default false.
+	addSource := false
+	if s := strings.TrimSpace(os.Getenv("LOG_SOURCE")); s != "" {
+		if b, err := strconv.ParseBool(s); err == nil {
+			addSource = b
+		}
+	}
+
+	opts := &slog.HandlerOptions{
+		Level:     lvl,
+		AddSource: addSource,
+	}
+
+	// LOG_FORMAT: "text" opts into human-readable output, anything else
+	// (including the default) keeps the existing JSON output.
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("LOG_FORMAT")), "text") {
+		log = slog.New(slog.NewTextHandler(os.Stderr, opts))
+	} else {
+		log = slog.New(slog.NewJSONHandler(os.Stderr, opts))
+	}
 
 	err := godotenv.Load(GetLocalPath("../.env"))
 	if err != nil {
@@ -42,7 +61,7 @@ func GetLocalPath(file string) string {
 	return filepath.Join(filepath.Dir(filename), file)
 }
 
-func ToJSON(target interface{}) (string) {
+func ToJSON(target interface{}) string {
 	str := new(bytes.Buffer)
 	encoder := json.NewEncoder(str)
 	encoder.SetEscapeHTML(false)
