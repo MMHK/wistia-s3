@@ -1,15 +1,9 @@
-version: "3"
 services:
   build-img:
     image: "mmhk/wistia-s3"
     build:
       context: .
       dockerfile: Dockerfile
-      extra_hosts:
-        - "dl-cdn.alpinelinux.org:167.82.10.132"
-    dns:
-      - 8.8.8.8
-      - 1.1.1.1
 
   wistia-s3:
     image: "mmhk/wistia-s3"
