@@ -6,7 +6,7 @@ Fix `dashscopeFiletransTaskResponse` and all related structs in `pkg/dashscope.g
 ## Status: ✅ COMPLETED
 
 ## Problem
-1. **Test failure**: `TestE2E_IndexVideoToS3_DashScope` fails with `unknown ASR task status: ` (empty status) when using the MaaS workspace endpoint (`llm-is3ow1huu0u2g59c.ap-southeast-1.maas.aliyuncs.com`).
+1. **Test failure**: `TestE2E_IndexVideoToS3_DashScope` fails with `unknown ASR task status: ` (empty status) when using the MaaS workspace endpoint (`{workspaceId}.ap-southeast-1.maas.aliyuncs.com`).
 2. **Root cause**: The MaaS platform wraps API responses in `{"code": "", "message": "", "data": {...}}` envelope instead of the standard `{"request_id": "...", "output": {...}}` format. The poll response's `output.task_status` is nested inside `data`, so `json.Unmarshal` into the current struct leaves `TaskStatus` empty.
 3. **Struct incompleteness**: Multiple structs are missing fields documented in the official API reference (request_id, submit_time, enable_itn, emotion, words, file_url, audio_info, etc.)
 

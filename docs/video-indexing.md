@@ -25,7 +25,7 @@ POST /v1beta/models/gemini-2.5-flash-lite:generateContent
 {
   "contents": [{
     "parts": [
-      {"file_data": {"mime_type": "video/mp4", "file_uri": "https://demo.static.mixmedia.com/.../224.mp4"}},
+      {"file_data": {"mime_type": "video/mp4", "file_uri": "https://cdn.example.com/.../224.mp4"}},
       {"text": "...prompt..."}
     ]
   }]
@@ -209,11 +209,11 @@ Analyze this video and return ONLY a valid JSON object (no markdown, no explanat
 
 ```json
 {
-  "hashId": "u7k1cgyjy0",
+  "hashId": "abcd1234ef",
   "model": "gemini-2.5-flash-lite",
   "source": {
     "type": "Mp4VideoFile",
-    "url": "https://demo.static.mixmedia.com/wistia-backup/media/u7k1cgyjy0/224.mp4",
+    "url": "https://cdn.example.com/wistia-backup/media/abcd1234ef/224.mp4",
     "fileSize": 4861043,
     "width": 400,
     "height": 224

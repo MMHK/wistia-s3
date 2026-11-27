@@ -66,7 +66,7 @@ patch 成功後，該 asset 就地改寫（additive；`type` 不變）。
 ```json
 {
   "type": "HdMp4VideoFile",
-  "url": "https://demo.static.mixmedia.com/wistia-backup/media/yohn02neog/720.m4v",
+  "url": "https://cdn.example.com/wistia-backup/media/abcd1234ef/720.m4v",
   "fileSize": 102595003,
   "contentType": "video/mp4",
   "width": 1280,
@@ -79,8 +79,8 @@ patch 成功後，該 asset 就地改寫（additive；`type` 不變）。
 ```json
 {
   "type": "HdMp4VideoFile",
-  "url": "https://demo.static.mixmedia.com/wistia-backup/media/yohn02neog/hls/ab12cd34/720/index.m3u8",
-  "mp4Url": "https://demo.static.mixmedia.com/wistia-backup/media/yohn02neog/720.m4v",
+  "url": "https://cdn.example.com/wistia-backup/media/abcd1234ef/hls/ab12cd34/720/index.m3u8",
+  "mp4Url": "https://cdn.example.com/wistia-backup/media/abcd1234ef/720.m4v",
   "hlsVersion": "ab12cd34",
   "fileSize": 102595003,
   "contentType": "application/vnd.apple.mpegurl",
@@ -243,13 +243,13 @@ Query：`?forceRefresh=true` — 忽略 `hlsVersion` 比對，強制重切（也
 
 ```bash
 # 單片
-curl -X POST "http://localhost:3031/hls/yohn02neog"
+curl -X POST "http://localhost:3031/hls/abcd1234ef"
 # 單片，強制重切
-curl -X POST "http://localhost:3031/hls/yohn02neog?forceRefresh=true"
+curl -X POST "http://localhost:3031/hls/abcd1234ef?forceRefresh=true"
 # 批次
 curl -X POST "http://localhost:3031/hls" \
   -H "Content-Type: application/json" \
-  -d '{"media":["yohn02neog","abc123def"]}'
+  -d '{"media":["abcd1234ef","abc123def"]}'
 # 輪詢 task
 curl "http://localhost:3031/tasks/1764200000000000000"
 ```
@@ -265,7 +265,7 @@ curl "http://localhost:3031/tasks/1764200000000000000"
     "id": "1764200000000000000",
     "kind": "hls",
     "status": "running",
-    "hashes": ["yohn02neog"]
+    "hashes": ["abcd1234ef"]
   }
 }
 ```
@@ -279,9 +279,9 @@ Task 終態（`GET /tasks/{id}`，節錄）：
     "id": "1764200000000000000",
     "kind": "hls",
     "status": "finished",
-    "hashes": ["yohn02neog"],
+    "hashes": ["abcd1234ef"],
     "result": [{
-      "hash": "yohn02neog", "status": "patched", "duration": 1334.73,
+      "hash": "abcd1234ef", "status": "patched", "duration": 1334.73,
       "patched": 1, "skipped": 1,
       "renditions": [
         { "height": 720, "status": "patched", "version": "ab12cd34",

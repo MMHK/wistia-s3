@@ -200,7 +200,7 @@ PUT /index/{hash}/subtitles
 {
   "status": true,
   "data": {
-    "hashId": "0axoa4ti38",
+    "hashId": "abcd1234ef",
     "updatedAt": "2026-06-19T12:00:00Z",
     "subtitleCount": 2
   }
@@ -391,7 +391,7 @@ func (s *HTTPService) UpdateSubtitles(w http.ResponseWriter, r *http.Request) {
 
 ### 10.2 參考資源
 
-- Demo page：https://s3.ap-southeast-1.amazonaws.com/s3.test.mixmedia.com/wistia-backup/media/0axoa4ti38/demo.html
+- Demo page：https://s3.ap-southeast-1.amazonaws.com/your-bucket/wistia-backup/media/abcd1234ef/demo.html
 - video.js 文件：https://videojs.com/
 - Vue 3 文件：https://vuejs.org/
 
