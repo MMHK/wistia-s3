@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -207,8 +208,27 @@ func (s *HTTPService) indexVideoToS3(hashId string, taskId string) error {
 
 	dashscopeHelper := NewDashScopeHelper(s.config.DashScopeConf)
 
-	chosenAsset := sortedFiles[0]
-	videoUrl := chosenAsset.Url
+	// Pick the smallest rendition that actually has a usable mp4 source: the
+	// smallest asset may be a legacy patched entry whose url is an m3u8 while a
+	// larger rendition still points at a plain mp4.
+	var chosenAsset *WistiaRespVideoAsset
+	var videoUrl string
+	for _, asset := range sortedFiles {
+		if candidate := videoSourceURL(asset); hasMP4Source(candidate) {
+			chosenAsset = asset
+			videoUrl = candidate
+			break
+		}
+	}
+	if chosenAsset == nil {
+		errMsg := fmt.Sprintf("no mp4 source available for video %s", hashId)
+		if taskId != "" {
+			tasksMu.Lock()
+			tasks[taskId] = &Task{ID: taskId, Status: TASK_STATUS_ERROR, Result: errMsg}
+			tasksMu.Unlock()
+		}
+		return errors.New(errMsg)
+	}
 
 	Log.Info("indexing video", "hash", hashId, "url", videoUrl, "width", chosenAsset.Width, "height", chosenAsset.Height, "task", taskId)
 
@@ -227,7 +247,11 @@ func (s *HTTPService) indexVideoToS3(hashId string, taskId string) error {
 	var videoText string
 	var videoUsage *DashScopeTokenUsage
 	for _, asset := range sortedFiles {
-		vUrl := asset.Url
+		vUrl := videoSourceURL(asset)
+		if !hasMP4Source(vUrl) {
+			Log.Warn("skipping asset without mp4 source", "hash", hashId, "height", asset.Height, "task", taskId)
+			continue
+		}
 
 		Log.Info("analyzing video for summary+chapters", "hash", hashId, "height", asset.Height, "task", taskId)
 		text, usage, err := dashscopeHelper.IndexVideo(vUrl, audioResult.Subtitles)
@@ -372,6 +396,28 @@ func (s *HTTPService) indexVideoToS3(hashId string, taskId string) error {
 	}
 
 	return nil
+}
+
+// videoSourceURL returns the mp4 source URL for DashScope.
+// HLS playlists are never acceptable input, so Mp4Url wins when present.
+func videoSourceURL(asset *WistiaRespVideoAsset) string {
+	if asset == nil {
+		return ""
+	}
+	if strings.TrimSpace(asset.Mp4Url) != "" {
+		return asset.Mp4Url
+	}
+	return strings.TrimSpace(asset.Url)
+}
+
+// hasMP4Source reports whether url is usable as a DashScope media source.
+// Playlists (legacy patched index.json without mp4Url) are rejected.
+func hasMP4Source(url string) bool {
+	url = strings.TrimSpace(url)
+	if url == "" {
+		return false
+	}
+	return !strings.HasSuffix(strings.ToLower(url), ".m3u8")
 }
 
 type UpdateSubtitlesRequest struct {
