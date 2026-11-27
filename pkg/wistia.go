@@ -24,13 +24,15 @@ type TemplateData struct {
 	MediaEndPoint string
 	VideoName     string
 	WistiaS3JSUrl string
-	HashId 	      string
-	TrackingID	  string
+	HashId        string
+	TrackingID    string
 }
 
 type WistiaRespVideoAsset struct {
 	Type        string `json:"type"`
 	Url         string `json:"url"`
+	Mp4Url      string `json:"mp4Url,omitempty"`
+	HlsVersion  string `json:"hlsVersion,omitempty"`
 	FileSize    int    `json:"fileSize"`
 	ContentType string `json:"contentType"`
 	Width       int    `json:"width"`
@@ -40,7 +42,7 @@ type WistiaRespVideoAsset struct {
 
 type WistiaRespVideoProject struct {
 	Name   string `json:"name"`
-	Id     int `json:"id"`
+	Id     int    `json:"id"`
 	HashId string `json:"hashed_id"`
 }
 
@@ -131,13 +133,13 @@ type WistiaHelper struct {
 
 func NewWistiaHelper(conf *WistiaConf) *WistiaHelper {
 	return &WistiaHelper{
-		Conf: conf,
+		Conf:  conf,
 		queue: make(chan bool, conf.WorkerLimit),
 	}
 }
 
-func (this *WistiaHelper) GetVideoDetail(hashId string) (*WistiaRespVideo , error) {
-	req, err := http.NewRequest( "GET", fmt.Sprintf("%s/medias/%s.json", WISTIA_API_ENDPOINT, hashId), nil)
+func (this *WistiaHelper) GetVideoDetail(hashId string) (*WistiaRespVideo, error) {
+	req, err := http.NewRequest("GET", fmt.Sprintf("%s/medias/%s.json", WISTIA_API_ENDPOINT, hashId), nil)
 	if err != nil {
 		Log.Error("failed to create Wistia API request", "error", err, "hash", hashId)
 		return nil, err
@@ -145,7 +147,7 @@ func (this *WistiaHelper) GetVideoDetail(hashId string) (*WistiaRespVideo , erro
 	req.Header.Add("Authorization", fmt.Sprintf("Bearer %s", this.Conf.WistiaApiKey))
 
 	client := &http.Client{
-		Timeout:   60 * time.Second,
+		Timeout: 60 * time.Second,
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -255,7 +257,7 @@ func (this *WistiaHelper) ArchiveVideos(videoHashList []string) error {
 
 	Log.Debug("archive API request URL", "url", u.String(), "count", len(videoHashList))
 
-	req, err := http.NewRequest( "PUT", u.String(), nil)
+	req, err := http.NewRequest("PUT", u.String(), nil)
 	if err != nil {
 		Log.Error("failed to create archive API request", "error", err)
 		return err
@@ -264,7 +266,7 @@ func (this *WistiaHelper) ArchiveVideos(videoHashList []string) error {
 	req.Header.Add("Authorization", fmt.Sprintf("Bearer %s", this.Conf.WistiaApiKey))
 
 	client := &http.Client{
-		Timeout:   60 * time.Second,
+		Timeout: 60 * time.Second,
 	}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -285,7 +287,6 @@ func (this *WistiaHelper) ArchiveVideos(videoHashList []string) error {
 		return errors.New(string((bin)))
 	}
 
-
 	return nil
 }
 
@@ -295,7 +296,7 @@ type DelimsOptions struct {
 }
 
 func (this *WistiaHelper) BuildTemplateWithDelims(filename string, data *TemplateData, delimiter *DelimsOptions) (io.Reader, error) {
-	fileFullpath := filepath.ToSlash(filepath.Join(this.Conf.TemplateDirPath, filename));
+	fileFullpath := filepath.ToSlash(filepath.Join(this.Conf.TemplateDirPath, filename))
 
 	Log.Debug("parsing template file", "path", fileFullpath)
 
@@ -334,7 +335,7 @@ func (this *WistiaHelper) UploadWistiaS3JS(conf *S3Config) (string, string, erro
 
 	data := TemplateData{
 		MediaEndPoint: fmt.Sprintf("https://s3.%s.amazonaws.com/%s/%s/media", conf.Region, conf.Bucket, conf.PrefixPath),
-		TrackingID: this.Conf.GATrackingId,
+		TrackingID:    this.Conf.GATrackingId,
 	}
 	remoteKey := fmt.Sprintf("media/%s", jsPath)
 	reader, err := this.BuildTemplate(jsPath, &data)
@@ -449,6 +450,119 @@ func (this *WistiaHelper) UploadDemoPage(tplName string, video *WistiaRespVideo,
 	return "", s3Url, nil
 }
 
+// CloudFrontURL rewrites an S3 URL to the CloudFront domain when CloudFront is configured.
+// It returns rawURL unchanged when CloudFront is not configured or the URL is not an S3 URL.
+//
+// Both S3 URL styles are recognised:
+//
+//	virtual-hosted: https://<bucket>.s3[.<region>|-<region>].amazonaws.com/<key>
+//	path-style:     https://s3[.<region>|-<region>].amazonaws.com/<bucket>/<key>
+//
+// The bucket is dropped from the rewritten path so the result matches the
+// CloudFront distribution, which mirrors the prefix root directly.
+func CloudFrontURL(rawURL string, conf *S3Config) string {
+	if rawURL == "" {
+		return ""
+	}
+	if conf == nil || !conf.UseCloudFront() {
+		return rawURL
+	}
+
+	cfPrefix := "https://" + conf.CloudFrontDomain
+	if strings.HasPrefix(rawURL, cfPrefix) {
+		return rawURL
+	}
+
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		Log.Debug("cloudfront url rewrite skipped", "reason", "malformed url", "url", rawURL)
+		return rawURL
+	}
+
+	host := strings.ToLower(parsed.Hostname())
+	const awsSuffix = ".amazonaws.com"
+	if !strings.HasSuffix(host, awsSuffix) {
+		Log.Debug("cloudfront url rewrite skipped", "reason", "not an s3 url", "host", host, "url", rawURL)
+		return rawURL
+	}
+
+	// Without a configured bucket there is nothing to match the bucket part of
+	// the host/path against, so fall through to unchanged.
+	if conf.Bucket == "" {
+		Log.Debug("cloudfront url rewrite skipped", "reason", "s3 bucket not configured", "host", host, "url", rawURL)
+		return rawURL
+	}
+
+	serviceHost := strings.TrimSuffix(host, awsSuffix)
+	vhostBucket := s3BucketFromVHost(serviceHost)
+
+	var keyPath string
+	switch {
+	case isS3ServiceHost(serviceHost, conf.Region):
+		// Path-style: the bucket lives in the first path segment.
+		bucketPrefix := "/" + strings.ToLower(conf.Bucket)
+		switch {
+		case parsed.Path == bucketPrefix:
+			keyPath = "/"
+		case strings.HasPrefix(parsed.Path, bucketPrefix+"/"):
+			keyPath = strings.TrimPrefix(parsed.Path, bucketPrefix)
+		default:
+			Log.Debug("cloudfront url rewrite skipped", "reason", "path does not start with bucket", "host", host, "url", rawURL)
+			return rawURL
+		}
+	case vhostBucket != "":
+		// Virtual-hosted: the bucket is the leading label of the host.
+		if !strings.EqualFold(vhostBucket, conf.Bucket) {
+			Log.Debug("cloudfront url rewrite skipped", "reason", "bucket mismatch", "host", host, "url", rawURL)
+			return rawURL
+		}
+		keyPath = parsed.Path
+		if keyPath == "" {
+			keyPath = "/"
+		}
+	default:
+		Log.Debug("cloudfront url rewrite skipped", "reason", "unrecognised s3 host", "host", host, "url", rawURL)
+		return rawURL
+	}
+
+	// Rebuild only scheme+host; path and query are carried over untouched.
+	parsed.Scheme = "https"
+	parsed.Host = conf.CloudFrontDomain
+	parsed.Path = keyPath
+	parsed.RawPath = ""
+	parsed.User = nil
+	return parsed.String()
+}
+
+// isS3ServiceHost reports whether host (already stripped of ".amazonaws.com")
+// is a bare S3 service endpoint: "s3", "s3.<region>" or "s3-<region>".
+func isS3ServiceHost(host string, region string) bool {
+	if host == "s3" {
+		return true
+	}
+	if region == "" {
+		return false
+	}
+	region = strings.ToLower(region)
+	return host == "s3."+region || host == "s3-"+region
+}
+
+// s3BucketFromVHost extracts the bucket from a virtual-hosted S3 service host
+// such as "<bucket>.s3", "<bucket>.s3.<region>" or "<bucket>.s3-<region>"
+// (already stripped of ".amazonaws.com"). It returns "" when the host is not
+// virtual-hosted.
+func s3BucketFromVHost(host string) string {
+	idx := strings.LastIndex(host, ".s3")
+	if idx <= 0 {
+		return ""
+	}
+	service := host[idx+1:]
+	if service != "s3" && !strings.HasPrefix(service, "s3.") && !strings.HasPrefix(service, "s3-") {
+		return ""
+	}
+	return host[:idx]
+}
+
 func (this *WistiaHelper) MoveToS3(hashId string, conf *S3Config) (string, string, error) {
 	video, err := this.GetVideoDetail(hashId)
 	if err != nil {
@@ -475,9 +589,9 @@ func (this *WistiaHelper) MoveToS3(hashId string, conf *S3Config) (string, strin
 
 			Log.Info("downloading video asset", "url", asset.Url, "type", asset.Type, "height", asset.Height, "hash", video.HashId)
 
-			req, err := http.NewRequest( "GET", asset.Url, nil)
+			req, err := http.NewRequest("GET", asset.Url, nil)
 			client := &http.Client{
-				Timeout:   60 * time.Second,
+				Timeout: 60 * time.Second,
 			}
 			resp, err := client.Do(req)
 			if err != nil {
@@ -548,6 +662,7 @@ func (this *WistiaHelper) MoveToS3(hashId string, conf *S3Config) (string, strin
 		Log.Debug("uploading CloudFront index.json", "hash", video.HashId)
 		for _, asset := range *video.Assets {
 			asset.Url = fmt.Sprintf("https://%s/%s", conf.CloudFrontDomain, strings.TrimLeft(asset.S3Key, "/"))
+			asset.Mp4Url = CloudFrontURL(asset.Mp4Url, conf)
 		}
 		bin, err := json.Marshal(video)
 		if err != nil {
