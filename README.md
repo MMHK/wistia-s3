@@ -57,6 +57,15 @@
 - `LISTEN`：应用监听的地址和端口，例如 `0.0.0.0:3031`。
 - `DB_FILE_PATH`：数据库文件的路径。
 - `WEBROOT`：Web 根目录路径。
+- `HLS_ENABLED`：是否启用长视频 HLS 切片，默认 `false`（需 ffmpeg/ffprobe 在 `PATH` 中）。
+- `HLS_DURATION_THRESHOLD`：切片时长门槛（秒），只有超过此值的视频才会切片，默认 `1200`。
+- `HLS_SEGMENT_TIME`：HLS 分段长度（秒），默认 `6`。
+- `HLS_WORKER_LIMIT`：同时运行的 ffmpeg 进程数，默认 `1`。
+- `HLS_UPLOAD_CONCURRENCY`：单个视频的 ts 上传/复制并发度，默认 `4`。
+- `FFMPEG_PATH`：ffmpeg 可执行文件路径，默认 `ffmpeg`（可填绝对路径）。
+- `FFPROBE_PATH`：ffprobe 可执行文件路径，默认 `ffprobe`（可填绝对路径）。
+
+HLS 默认关闭（`HLS_ENABLED=false`）；启用前请确认容器或主机已安装 ffmpeg 与 ffprobe。
 
 ## 使用 Docker Compose
 
