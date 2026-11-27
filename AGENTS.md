@@ -1,21 +1,21 @@
 # AGENTS.md — wistia-s3
 
-Go 1.21 CLI + HTTP service that migrates Wistia videos to S3 (with optional CloudFront). Uses `gorilla/mux`, BoltDB, `aws-sdk-go` v1, vendor mode. Frontend in `web/` is rspack (use **yarn**, not npm).
+Go 1.26.4 CLI + HTTP service that migrates Wistia videos to S3 (with optional CloudFront). Uses `gorilla/mux`, BoltDB, `aws-sdk-go` v1, vendor mode. Frontend in `web/` is rspack (use **yarn**, not npm).
 
 ## Commands
 
-Local dev uses Docker with `golang:1.21` image (no local Go install needed). Frontend uses yarn directly.
+Local dev uses Docker with `golang:1.26.4-bookworm` (the host toolchain is also go1.26.4, so local `go build` / `go test` results match the container). The Docker commands below remain the authoritative verification path. Frontend uses yarn directly.
 
 ```bash
 # Build (output binary to ./wistia-s3)
-docker run --rm -v "${PWD}:/app" -w /app golang:1.21 go build -o wistia-s3
+docker run --rm -v "${PWD}:/app" -w /app golang:1.26.4-bookworm go build -o wistia-s3
 
 # Test — ALL tests are integration tests (hit real Wistia API + S3)
-docker run --rm -v "${PWD}:/app" -w /app --env-file .env golang:1.21 go test ./pkg/...
-docker run --rm -v "${PWD}:/app" -w /app --env-file .env golang:1.21 go test ./pkg/ -v -run TestFuncName
+docker run --rm -v "${PWD}:/app" -w /app --env-file .env golang:1.26.4-bookworm go test ./pkg/...
+docker run --rm -v "${PWD}:/app" -w /app --env-file .env golang:1.26.4-bookworm go test ./pkg/ -v -run TestFuncName
 
 # After any dependency change, vendor/ MUST be regenerated
-docker run --rm -v "${PWD}:/app" -w /app golang:1.21 sh -c "go get github.com/pkg@version && go mod vendor"
+docker run --rm -v "${PWD}:/app" -w /app golang:1.26.4-bookworm sh -c "go get github.com/pkg@version && go mod vendor"
 
 # Frontend (run from web/ directory)
 yarn build                           # production → web/dist/
@@ -24,10 +24,65 @@ yarn serve                           # dev server
 # E2E tests (multi-service workflows: Wistia + S3 + DashScope + BoltDB)
 docker compose -f docker-compose.e2e.yml up --build
 # Equivalent docker run:
-docker run --rm -v "${PWD}:/app" -w /app --env-file .env golang:1.21 go test ./pkg/ -v -run TestE2E -timeout 600s
+docker run --rm -v "${PWD}:/app" -w /app --env-file .env golang:1.26.4-bookworm go test ./pkg/ -v -run TestE2E -timeout 600s
 ```
 
 **Verification order**: `docker build` → `docker test ./pkg/...` (needs `.env` with creds) → `yarn build` (from `web/`) → `docker compose -f docker-compose.e2e.yml up --build` (e2e)
+
+## Go 1.26 `go fix` (refactored)
+
+Go 1.26 rewrote `go fix`: it is no longer a fixed set of hand-written AST rewrites. `go fix` is now a thin driver over the `cmd/fix` analyzer tool (`go tool fix`), built on the `go/analysis` framework, so every fixer is an analyzer that can also report diagnostics — the same shape as `go vet`.
+
+Host toolchain on this machine: `D:\go-version\go1.26.4` (`GOROOT`, first entry in User `PATH`, `GOPATH=D:\go-root`). Docker/CI pin `golang:1.26.4-bookworm`, i.e. the same Go version, so local/agent runs of `go build` / `go test` / `go fix` behave like the container. The Docker commands above are still the authoritative verification path.
+
+```bash
+go version                    # go1.26.4 windows/amd64
+go fix -diff ./pkg/...        # preview only: unified diff, non-zero exit if non-empty
+go tool fix help              # list registered analyzers
+go tool fix help hostport     # docs for a single fixer
+go fix -rangeint -stringsseq=false ./pkg/...   # per-analyzer on/off
+```
+
+- `go fix [pkg...]` applies **all** registered fixers by default. `-diff` prints a patch instead of writing files (CI-friendly).
+- `-fixtool=prog` swaps in a different analyzer tool (mirrors `go vet -vettool`); default is `go tool fix` / `cmd/fix`.
+- Analyzer selection uses `-NAME` / `-NAME=false`. Other flags: `-json`, `-flags`; `-c N` (context lines) only together with `-diff`.
+- `go help fix` documents the driver; `go tool fix help` documents the fixers.
+
+Registered analyzers in 1.26.4 (22 total, all enabled by default):
+
+| Analyzer | Fix |
+|----------|-----|
+| `any` | `interface{}` → `any` |
+| `minmax` | if/else chain → `min` / `max` |
+| `rangeint` | 3-clause `for i := 0; i < n; i++` → `for i := range n` |
+| `newexpr` | `new(T)` + literal → Go 1.26 `new(expr)` |
+| `forvar` | drop now-redundant loop-var re-declaration (`i := i`) |
+| `reflecttypefor` | `reflect.TypeOf(x)` → `reflect.TypeFor[T]()` |
+| `omitzero` | drop no-op `omitempty` on struct fields; optional behavior-changing alternative emits `omitzero` |
+| `testingcontext` | `context.WithCancel(ctx)` → `t.Context()` in tests |
+| `waitgroup` | `wg.Add(1)` + `go func(){defer wg.Done()}()` → `wg.Go(...)` |
+| `slicescontains` | loop → `slices.Contains` / `slices.ContainsFunc` |
+| `slicessort` | `sort.Slice` → `slices.Sort` for basic types |
+| `mapsloop` | hand-written map loop → `maps` package |
+| `stditerators` | `Len`/`At`-style APIs → iterators |
+| `stringsseq` | `range strings.Split/Fields` → `SplitSeq` / `FieldsSeq` |
+| `stringsbuilder` | `+=` accumulation → `strings.Builder` |
+| `stringscut` | `strings.Index` / split logic → `strings.Cut` |
+| `stringscutprefix` | `HasPrefix` + `TrimPrefix` → `CutPrefix` |
+| `fmtappendf` | `[]byte(fmt.Sprintf(...))` → `fmt.Appendf` |
+| `inline` | apply `//go:fix inline` directives |
+| `hostport` | `fmt.Sprintf("%s:%d", ...)` passed to `net.Dial` → `net.JoinHostPort` |
+| `buildtag` | check `//go:build` vs `// +build` consistency |
+| `plusbuild` | remove obsolete `// +build` lines |
+
+**Rules for this repo** (module is `go 1.26`, `toolchain go1.26.4`, vendor mode):
+
+- Never run bare `go fix` here. Only `go fix -diff`, review the patch, then apply deliberately.
+- Fixers are gated on the file's language version, and the module is now `go 1.26`, so the modern fixers are legal: `omitzero` (1.24), `waitgroup` / `wg.Go` (1.25) and `newexpr` / `new(expr)` (1.26) may land as long as the result still compiles under the pinned toolchain.
+- `go fix` must never bump the `go` directive in `go.mod`. If a fix needs a newer language version, reject the fix instead.
+- After any applied fix, re-verify with the pinned `golang:1.26.4-bookworm` Docker commands, not just the host toolchain.
+- Fixers are not cosmetic-only: `rangeint`/`stringsseq`/`slicessort` change compiled code, so always run `go build ./...` / `go vet ./...` / `go test -c` after applying a patch.
+- Vendoring is consistent (`go.mod` ↔ `vendor/modules.txt` ↔ `vendor/`), so `go fix -diff ./pkg/...`, `go list` and `go build` all load packages normally. Any dependency change still requires re-running `go mod tidy` + `go mod vendor` so vendor mode stays consistent.
 
 ## Testing gotchas
 
@@ -85,7 +140,7 @@ POST `/move/{hash}` or `/move` → returns task ID immediately → goroutine doe
 
 - `WISTIA_WORKER_LIMIT` env (default 3) → channel-based semaphore in both `HTTPService` and `WistiaHelper`
 - Parallel asset downloads per video via `sync.WaitGroup`
-- Package-level `Log` global (log/slog), level from `LOG_LEVEL` env
+- Package-level `Log` global (log/slog), level from `LOG_LEVEL` env, format (`json` default / `text`) from `LOG_FORMAT`, optional source location from `LOG_SOURCE`
 
 ## Frontend specifics
 
@@ -102,7 +157,7 @@ POST `/move/{hash}` or `/move` → returns task ID immediately → goroutine doe
 
 `conf.json` (via `-c` flag) → env vars fill empty fields via `MarginWithENV()` methods. Docker uses env vars only (no config file).
 
-Env vars: `S3_KEY`, `S3_SECRET`, `S3_BUCKET`, `S3_REGION`, `S3_PREFIX`, `S3_CLOUDFRONT_DOMAIN`, `S3_CLOUDFRONT_DIST_ID`, `WISTIA_API_KEY`, `WISTIA_WORKER_LIMIT`, `TEMPLATE_DIR_PATH`, `LOG_LEVEL`, `LISTEN`, `DB_FILE_PATH`, `WEBROOT`, `GA_TRACKING_ID`
+Env vars: `S3_KEY`, `S3_SECRET`, `S3_BUCKET`, `S3_REGION`, `S3_PREFIX`, `S3_CLOUDFRONT_DOMAIN`, `S3_CLOUDFRONT_DIST_ID`, `WISTIA_API_KEY`, `WISTIA_WORKER_LIMIT`, `TEMPLATE_DIR_PATH`, `LOG_LEVEL`, `LOG_FORMAT`, `LOG_SOURCE`, `LISTEN`, `DB_FILE_PATH`, `WEBROOT`, `GA_TRACKING_ID`
 
 ## Gotchas
 
@@ -111,7 +166,7 @@ Env vars: `S3_KEY`, `S3_SECRET`, `S3_BUCKET`, `S3_REGION`, `S3_PREFIX`, `S3_CLOU
 - Receiver name is `this` throughout the codebase, not `s` / `r` / etc.
 - JSON error format: `{"status": false, "error": "..."}` (`APIStandardError`). Success: `{"status": true, "data": ...}` (`APIResponse`)
 - All S3 uploads use `PublicRead: true`
-- Go 1.21 is pinned — do not upgrade without testing all vendored dependencies
+- Go 1.26.4 is pinned (`go.mod` has `go 1.26` + `toolchain go1.26.4`) — do not upgrade without testing all vendored dependencies
 - Docker compose service is named `email2db` (legacy name, not renamed for backward compat)
 - `SaveVideoInfo` in `MoveVideoToS3` runs in a **detached goroutine** (`http.go:300`) — task status becomes `FINISHED` before BoltDB write completes. Polling `/tasks/{id}` immediately may find the video missing from BoltDB.
 - `MoveVideoToS3` **skips migration** for videos already in BoltDB (unless `?forceRefresh=true`) — it returns pre-computed S3/CloudFront URLs without verifying assets exist on S3
@@ -227,8 +282,8 @@ When spawning an implementation sub agent, include:
 - **What**: Concise description of the task
 - **Context**: Reference to `docs/plans/{feature}-plan.md` for full plan
 - **Files**: Specific paths to create/modify
-- **Constraints**: Follow existing conventions (see AGENTS.md), Go 1.21 compat, S3 key layout backward compat, receiver name is `this`
-- **Verification**: How to verify (e.g. `docker run --rm -v "${PWD}:/app" -w /app --env-file .env golang:1.21 go test ./pkg/ -run TestXxx`)
+- **Constraints**: Follow existing conventions (see AGENTS.md), Go 1.26 compat, S3 key layout backward compat, receiver name is `this`
+- **Verification**: How to verify (e.g. `docker run --rm -v "${PWD}:/app" -w /app --env-file .env golang:1.26.4-bookworm go test ./pkg/ -run TestXxx`)
 - **Return**: Summarize changes made and any issues encountered
 
 ### Review Sub Agent Prompt Template

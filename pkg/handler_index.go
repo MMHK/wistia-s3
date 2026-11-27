@@ -2,6 +2,7 @@ package pkg
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -158,7 +159,7 @@ func (s *HTTPService) indexVideoToS3(hashId string, taskId string) error {
 				tasks[taskId] = &Task{ID: taskId, Status: TASK_STATUS_ERROR, Result: errMsg}
 				tasksMu.Unlock()
 			}
-			return fmt.Errorf(errMsg)
+			return errors.New(errMsg)
 		}
 		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
@@ -180,7 +181,7 @@ func (s *HTTPService) indexVideoToS3(hashId string, taskId string) error {
 			tasks[taskId] = &Task{ID: taskId, Status: TASK_STATUS_ERROR, Result: errMsg}
 			tasksMu.Unlock()
 		}
-		return fmt.Errorf(errMsg)
+		return errors.New(errMsg)
 	}
 
 	videoFiles := video.Assets.GetVideoFiles()
@@ -191,7 +192,7 @@ func (s *HTTPService) indexVideoToS3(hashId string, taskId string) error {
 			tasks[taskId] = &Task{ID: taskId, Status: TASK_STATUS_ERROR, Result: errMsg}
 			tasksMu.Unlock()
 		}
-		return fmt.Errorf(errMsg)
+		return errors.New(errMsg)
 	}
 
 	sortedFiles := make([]*WistiaRespVideoAsset, len(videoFiles))
@@ -219,7 +220,7 @@ func (s *HTTPService) indexVideoToS3(hashId string, taskId string) error {
 			tasks[taskId] = &Task{ID: taskId, Status: TASK_STATUS_ERROR, Result: errMsg}
 			tasksMu.Unlock()
 		}
-		return fmt.Errorf(errMsg)
+		return errors.New(errMsg)
 	}
 	Log.Info("transcription complete", "hash", hashId, "subtitles", len(audioResult.Subtitles), "language", audioResult.Language, "task", taskId)
 
@@ -255,7 +256,7 @@ func (s *HTTPService) indexVideoToS3(hashId string, taskId string) error {
 			tasks[taskId] = &Task{ID: taskId, Status: TASK_STATUS_ERROR, Result: errMsg}
 			tasksMu.Unlock()
 		}
-		return fmt.Errorf(errMsg)
+		return errors.New(errMsg)
 	}
 
 	videoResult := &DashScopeVideoAnalysis{}

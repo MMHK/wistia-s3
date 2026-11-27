@@ -1,6 +1,8 @@
 module wistia-s3
 
-go 1.21
+go 1.26
+
+toolchain go1.26.4
 
 require (
 	github.com/aws/aws-sdk-go v1.54.17
