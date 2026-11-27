@@ -68,6 +68,20 @@ RUN ./configure \
  && make -j"$(nproc)" ffmpeg ffprobe \
  && strip ffmpeg ffprobe
 
+######## E2E test image: Go toolchain + the same static ffmpeg
+# docker-compose.e2e.yml runs `go test ./pkg/` against the real Wistia/S3/
+# DashScope APIs, and the HLS e2e tests shell out to ffmpeg/ffprobe. The stock
+# golang:1.26.4-bookworm image has neither, so reuse the exact binaries from
+# ffmpeg-build here instead of installing the 801MB Debian package.
+# This stage intentionally keeps the Go toolchain, git and ca-certificates.
+# It must stay ABOVE the runtime stage below: Docker's default build target is
+# the last stage, and docker-compose.yml builds this Dockerfile with no target.
+FROM golang:1.26.4-bookworm AS e2e
+
+COPY --from=ffmpeg-build /src/ffmpeg /src/ffprobe /usr/local/bin/
+
+WORKDIR /app
+
 ######## Start a new stage from scratch #######
 FROM debian:bookworm-slim
 

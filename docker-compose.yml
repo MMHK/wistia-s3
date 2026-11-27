@@ -40,3 +40,11 @@ services:
       - DASHSCOPE_VIDEO_MODEL=${DASHSCOPE_VIDEO_MODEL:-qwen3.5-omni-flash}
     ports:
       - "3031:3031"
+    # HLS_WORKER_LIMIT=1 is the primary throttle (only one ffmpeg at a time);
+    # these container-level limits are only a hard backstop for the `-c copy`
+    # remux so a runaway ffmpeg can never starve the API.
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
