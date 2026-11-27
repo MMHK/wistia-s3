@@ -10,4 +10,10 @@ web/.yarn
 *.md
 .env
 *.db
-docker-composer.yml
+Dockerfile
+docker-compose.yml
+docker-compose.e2e.yml
+config.json
+conf.json
+docs
+tests

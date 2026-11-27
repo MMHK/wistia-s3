@@ -1,7 +1,7 @@
 version: "3"
 services:
   e2e-test:
-    image: golang:1.21
+    image: golang:1.26.4-bookworm
     env_file:
       - .env
     working_dir: /app

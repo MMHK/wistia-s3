@@ -11,3 +11,4 @@ node_modules
 /web/dist
 /webroot/webui
 /data
+/tests/example.m4v
